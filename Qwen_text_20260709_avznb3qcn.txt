@@ -1,0 +1,14 @@
+inkseige/
+├── app/
+│   ├── src/main/
+│   │   ├── java/com/inksiege/game/
+│   │   │   ├── MainActivity.kt
+│   │   │   └── GameView.kt
+│   │   ├── res/
+│   │   │   └── values/
+│   │   │       └── themes.xml
+│   │   └── AndroidManifest.xml
+│   └── build.gradle.kts
+├── build.gradle.kts
+├── settings.gradle.kts
+└── .gitignore

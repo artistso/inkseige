@@ -1,0 +1,29 @@
+Phase 1 — MVP (What we just built)
+├── ✅ Game loop (60fps SurfaceView)
+├── ✅ S Pen + Touch input with pressure
+├── ✅ Basic enemy spawning & pathfinding
+├── ✅ Draw barriers to block enemies
+└── ✅ Score / Wave / Lives system
+
+Phase 2 — Core Gameplay
+├── 🔲 Enemy types (fast, tank, flying)
+├── 🔲 Barrier types (wall, trap, turret)
+├── 🔲 Ink resource / mana system
+├── 🔲 Particle effects on collision
+├── 🔲 Sound effects + background music
+└── 🔲 Screen shake & juice
+
+Phase 3 — Polish
+├── 🔲 Main menu / pause screen
+├── 🔲 Tutorial overlay
+├── 🔲 Level progression with map
+├── 🔲 Save/load with Room or DataStore
+├── 🔲 AMOLED-black theme optimization
+└── 🔲 Haptic feedback on S Pen draw
+
+Phase 4 — Publish
+├── 🔲 App icon + feature graphic (Tablet 10")
+├── 🔲 Signed APK / AAB for Play Store
+├── 🔲 Samsung Galaxy Store submission
+├── 🔲 Tablet-optimized screenshots
+└── 🔲 Privacy policy

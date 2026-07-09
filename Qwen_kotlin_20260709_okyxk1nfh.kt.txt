@@ -1,0 +1,283 @@
+package com.inksiege.game
+
+import android.content.Context
+import android.graphics.*
+import android.view.*
+import kotlin.math.sqrt
+
+class GameView(context: Context) : SurfaceView(context), Runnable {
+
+    // --- Threading ---
+    private var gameThread: Thread? = null
+    @Volatile private var isRunning = false
+    private val targetFPS = 60
+    private val targetFrameTime = 1000L / targetFPS
+
+    // --- Drawing ---
+    private val bgPaint = Paint().apply { color = Color.rgb(10, 10, 18) }
+    private val inkPaint = Paint().apply {
+        color = Color.rgb(0, 200, 255)
+        strokeWidth = 8f
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        isAntiAlias = true
+    }
+    private val enemyPaint = Paint().apply {
+        color = Color.rgb(255, 50, 50)
+        isAntiAlias = true
+    }
+    private val uiPaint = Paint().apply {
+        color = Color.WHITE
+        textSize = 48f
+        isAntiAlias = true
+        typeface = Typeface.DEFAULT_BOLD
+    }
+
+    // --- Game State ---
+    private val inkBarriers = mutableListOf<Barrier>()
+    private val enemies = mutableListOf<Enemy>()
+    private var currentStroke = mutableListOf<PointF>()
+    private var score = 0
+    private var wave = 1
+    private var lives = 10
+    private var isUsingStylus = false
+
+    // --- Screen dimensions ---
+    private var screenW = 0f
+    private var screenH = 0f
+
+    // --- Data Classes ---
+    data class Barrier(
+        val points: List<PointF>,
+        val paint: Paint,
+        var health: Float = 100f
+    )
+
+    data class Enemy(
+        var x: Float,
+        var y: Float,
+        var speed: Float,
+        var radius: Float = 20f,
+        var health: Float = 50f,
+        var targetX: Float = 0f  // march left toward base
+    )
+
+    // ====================================================
+    //  LIFECYCLE
+    // ====================================================
+    fun resume() {
+        isRunning = true
+        gameThread = Thread(this).also { it.start() }
+    }
+
+    fun pause() {
+        isRunning = false
+        try {
+            gameThread?.join(500)
+        } catch (_: InterruptedException) {}
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        screenW = w.toFloat()
+        screenH = h.toFloat()
+    }
+
+    // ====================================================
+    //  GAME LOOP
+    // ====================================================
+    override fun run() {
+        while (isRunning) {
+            val startTime = System.currentTimeMillis()
+
+            update()
+            draw()
+
+            // Frame rate control
+            val elapsed = System.currentTimeMillis() - startTime
+            val sleepTime = targetFrameTime - elapsed
+            if (sleepTime > 0) {
+                try { Thread.sleep(sleepTime) } catch (_: InterruptedException) {}
+            }
+        }
+    }
+
+    // ====================================================
+    //  UPDATE
+    // ====================================================
+    private fun update() {
+        // --- Spawn enemies ---
+        if (Math.random() < 0.02 * wave) {
+            enemies.add(
+                Enemy(
+                    x = screenW + 30f,
+                    y = (100f..screenH - 100f).random(),
+                    speed = 1.5f + (wave * 0.3f),
+                    targetX = 0f
+                )
+            )
+        }
+
+        // --- Move enemies & check collisions ---
+        val iterator = enemies.iterator()
+        while (iterator.hasNext()) {
+            val enemy = iterator.next()
+            enemy.x -= enemy.speed
+
+            // Check collision with barriers
+            for (barrier in inkBarriers) {
+                for (point in barrier.points) {
+                    val dist = sqrt(
+                        (enemy.x - point.x) * (enemy.x - point.x) +
+                        (enemy.y - point.y) * (enemy.y - point.y)
+                    )
+                    if (dist < enemy.radius + inkPaint.strokeWidth) {
+                        enemy.health -= 0.5f
+                        barrier.health -= 0.2f
+                        break
+                    }
+                }
+            }
+
+            // Remove dead enemies
+            if (enemy.health <= 0) {
+                score += 10
+                iterator.remove()
+                continue
+            }
+
+            // Enemy reached the base
+            if (enemy.x <= 0f) {
+                lives--
+                iterator.remove()
+                if (lives <= 0) {
+                    // GAME OVER — reset
+                    lives = 10
+                    score = 0
+                    wave = 1
+                    enemies.clear()
+                    inkBarriers.clear()
+                }
+            }
+        }
+
+        // Remove destroyed barriers
+        inkBarriers.removeAll { it.health <= 0 }
+
+        // Wave progression
+        wave = 1 + (score / 100)
+    }
+
+    // ====================================================
+    //  DRAW
+    // ====================================================
+    private fun draw() {
+        val canvas: Canvas = holder.lockCanvas() ?: return
+        try {
+            // Background
+            canvas.drawRect(0f, 0f, screenW, screenH, bgPaint)
+
+            // Draw base line (left edge)
+            val basePaint = Paint().apply {
+                color = Color.rgb(0, 255, 150)
+                strokeWidth = 6f
+                style = Paint.Style.STROKE
+            }
+            canvas.drawLine(40f, 0f, 40f, screenH, basePaint)
+
+            // Draw barriers
+            for (barrier in inkBarriers) {
+                val alpha = (barrier.health / 100f * 255).toInt().coerceIn(30, 255)
+                barrier.paint.alpha = alpha
+                drawSmoothPath(canvas, barrier.points, barrier.paint)
+            }
+
+            // Draw current stroke in progress
+            if (currentStroke.size > 1) {
+                drawSmoothPath(canvas, currentStroke, inkPaint)
+            }
+
+            // Draw enemies
+            for (enemy in enemies) {
+                // Glow effect
+                val glowPaint = Paint().apply {
+                    color = Color.argb(60, 255, 50, 50)
+                    isAntiAlias = true
+                }
+                canvas.drawCircle(enemy.x, enemy.y, enemy.radius * 1.5f, glowPaint)
+                canvas.drawCircle(enemy.x, enemy.y, enemy.radius, enemyPaint)
+
+                // Health bar
+                val barW = enemy.radius * 2
+                val healthPct = enemy.health / 50f
+                val healthPaint = Paint().apply { color = Color.GREEN }
+                canvas.drawRect(
+                    enemy.x - barW / 2, enemy.y - enemy.radius - 12,
+                    enemy.x - barW / 2 + barW * healthPct, enemy.y - enemy.radius - 6,
+                    healthPaint
+                )
+            }
+
+            // --- HUD ---
+            canvas.drawText("Score: $score", 60f, 60f, uiPaint)
+            canvas.drawText("Wave: $wave", 400f, 60f, uiPaint)
+            canvas.drawText("Lives: $lives", 700f, 60f, uiPaint)
+
+            val stylusText = if (isUsingStylus) "✏️ S Pen" else "👆 Touch"
+            canvas.drawText(stylusText, screenW - 250f, 60f, uiPaint)
+
+        } finally {
+            holder.unlockCanvasAndPost(canvas)
+        }
+    }
+
+    private fun drawSmoothPath(canvas: Canvas, points: List<PointF>, paint: Paint) {
+        if (points.size < 2) return
+        val path = Path()
+        path.moveTo(points[0].x, points[0].y)
+        for (i in 1 until points.size) {
+            path.lineTo(points[i].x, points[i].y)
+        }
+        canvas.drawPath(path, paint)
+    }
+
+    // ====================================================
+    //  INPUT — Touch + S Pen
+    // ====================================================
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        isUsingStylus = event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS
+        val pressure = event.pressure
+
+        // Stylus gets a thicker, more vivid stroke
+        if (isUsingStylus) {
+            inkPaint.strokeWidth = 6f + (pressure * 12f)
+            inkPaint.color = Color.rgb(0, 220, 255)
+        } else {
+            inkPaint.strokeWidth = 8f
+            inkPaint.color = Color.rgb(180, 180, 220)
+        }
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                currentStroke = mutableListOf(PointF(event.x, event.y))
+            }
+            MotionEvent.ACTION_MOVE -> {
+                currentStroke.add(PointF(event.x, event.y))
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                if (currentStroke.size > 2) {
+                    inkBarriers.add(
+                        Barrier(
+                            points = currentStroke.toList(),
+                            paint = Paint(inkPaint),
+                            health = if (isUsingStylus) 150f else 100f
+                        )
+                    )
+                }
+                currentStroke.clear()
+            }
+        }
+        return true
+    }
+}
