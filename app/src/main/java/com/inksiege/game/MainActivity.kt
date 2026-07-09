@@ -36,4 +36,9 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
         gameView.pause()
     }
+    
+    override fun onDestroy() {
+        super.onDestroy()
+        gameView.release()
+    }
 }

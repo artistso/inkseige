@@ -14,6 +14,15 @@
   - **Brute**: Slow, heavily armored tanks
   - **Splitter**: Divides into two scouts when defeated
 - 💥 **Visual Effects**: Screen shake, particles, shockwaves, and glowing enemies
+- ⚡ **Power-Up System**: Collect powerful bonuses to turn the tide of battle:
+  - ❄️ **Time Freeze**: Stops all enemies for 5 seconds
+  - ⚡ **Ink Boost**: Triple ink regeneration for 8 seconds + instant refill
+  - ❤️ **Full Heal**: Restore 3 lives (up to max 10)
+- 🔊 **Procedural Sound System**: Synthesized sound effects generated in real-time:
+  - Shoot sounds when drawing barriers
+  - Explosion sounds for magenta barriers
+  - Hit sounds for enemy damage and base hits
+  - Power-up collection jingles
 - 📱 **Optimized for Tablets**: Designed for Samsung Galaxy Tab S10+ with stunning AMOLED display
 
 ## Gameplay Mechanics

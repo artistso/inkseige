@@ -8,6 +8,11 @@ import kotlin.random.Random
 
 class GameView(context: Context) : SurfaceView(context), Runnable {
 
+    // --- Sound System ---
+    init {
+        SynthAudio.init()
+    }
+
     // --- Threading ---
     private var gameThread: Thread? = null
     @Volatile private var isRunning = false
@@ -55,6 +60,7 @@ class GameView(context: Context) : SurfaceView(context), Runnable {
     private val enemies = mutableListOf<Enemy>()
     private val particles = mutableListOf<Particle>()
     private val shockwaves = mutableListOf<Shockwave>()
+    private val powerUps = mutableListOf<PowerUp>()
     private var currentStroke = mutableListOf<PointF>()
     private var score = 0
     private var wave = 1
@@ -62,6 +68,13 @@ class GameView(context: Context) : SurfaceView(context), Runnable {
     private var isUsingStylus = false
     private var isExplosiveMode = false
     private var spawnTimer = 0f
+    private var powerUpSpawnTimer = 0f
+    
+    // --- Active Power-up Effects ---
+    private var timeFreezeActive = false
+    private var timeFreezeTimer = 0f
+    private var inkBoostActive = false
+    private var inkBoostTimer = 0f
 
     // --- INK SYSTEM ---
     private val maxInk = 1000f
@@ -113,6 +126,16 @@ class GameView(context: Context) : SurfaceView(context), Runnable {
         var life: Float, val maxLife: Float,
         val color: Int
     )
+    
+    enum class PowerUpType { TIME_FREEZE, INK_BOOST, FULL_HEAL }
+    
+    data class PowerUp(
+        var x: Float, var y: Float,
+        var vy: Float,
+        val type: PowerUpType,
+        val color: Int,
+        var life: Float = 600f // 10 seconds at 60fps
+    )
 
     // ====================================================
     //  LIFECYCLE
@@ -155,8 +178,9 @@ class GameView(context: Context) : SurfaceView(context), Runnable {
         if (currentState != State.PLAYING) return
 
         // --- INK REGEN ---
+        val regenRate = if (inkBoostActive) inkRegenPerFrame * 3f else inkRegenPerFrame
         if (currentInk < maxInk) {
-            currentInk += inkRegenPerFrame
+            currentInk += regenRate
             if (currentInk > maxInk) currentInk = maxInk
         }
 
@@ -167,17 +191,23 @@ class GameView(context: Context) : SurfaceView(context), Runnable {
         }
 
         // --- SPAWN ENEMIES ---
-        spawnTimer -= (1f / targetFPS)
-        if (spawnTimer <= 0) {
-            spawnEnemy()
-            spawnTimer = (2.5f - (wave * 0.1f)).coerceAtLeast(0.5f)
+        if (!timeFreezeActive) {
+            spawnTimer -= (1f / targetFPS)
+            if (spawnTimer <= 0) {
+                spawnEnemy()
+                spawnTimer = (2.5f - (wave * 0.1f)).coerceAtLeast(0.5f)
+            }
         }
 
         // --- UPDATE ENEMIES & COLLISIONS ---
         val iterator = enemies.iterator()
         while (iterator.hasNext()) {
             val enemy = iterator.next()
-            enemy.x -= enemy.speed
+            
+            // Freeze enemies if time freeze is active
+            if (!timeFreezeActive) {
+                enemy.x -= enemy.speed
+            }
 
             var hitBarrier = false
             for (barrier in inkBarriers) {
@@ -208,6 +238,7 @@ class GameView(context: Context) : SurfaceView(context), Runnable {
                     EnemyType.SPLITTER -> 20
                 }
                 spawnDeathParticles(enemy.x, enemy.y, enemy.color, enemy.radius.toInt())
+                SynthAudio.playHit()
                 
                 if (enemy.type == EnemyType.SPLITTER) {
                     enemies.add(createEnemy(EnemyType.SCOUT, enemy.x, enemy.y - 20f))
@@ -220,6 +251,7 @@ class GameView(context: Context) : SurfaceView(context), Runnable {
             if (enemy.x <= 40f) {
                 lives--
                 triggerScreenShake(15f, 0.5f)
+                SynthAudio.playHit()
                 iterator.remove()
                 if (lives <= 0) currentState = State.GAME_OVER
             }
@@ -242,6 +274,51 @@ class GameView(context: Context) : SurfaceView(context), Runnable {
                 s.life -= 1f
                 if (s.life <= 0) it.remove()
             }
+        }
+
+        // --- SPAWN POWER-UPS ---
+        powerUpSpawnTimer -= (1f / targetFPS)
+        if (powerUpSpawnTimer <= 0 && Random.nextFloat() < 0.3f) {
+            spawnPowerUp()
+            powerUpSpawnTimer = Random.nextFloat() * 10f + 10f // 10-20 seconds
+        }
+
+        // --- UPDATE POWER-UPS ---
+        powerUps.iterator().let {
+            while (it.hasNext()) {
+                val p = it.next()
+                p.y += p.vy
+                p.vy += 0.15f // gravity
+                p.life -= 1f
+                if (p.life <= 0 || p.y > screenH) {
+                    it.remove()
+                    continue
+                }
+                
+                // Check collision with player's ink barriers
+                for (barrier in inkBarriers) {
+                    for (point in barrier.points) {
+                        val dist = sqrt((p.x - point.x).pow(2) + (p.y - point.y).pow(2))
+                        if (dist < 30f + barrier.paint.strokeWidth) {
+                            activatePowerUp(p.type)
+                            it.remove()
+                            break
+                        }
+                    }
+                    if (!powerUps.contains(p)) break
+                }
+            }
+        }
+
+        // --- UPDATE ACTIVE POWER-UP EFFECTS ---
+        if (timeFreezeActive) {
+            timeFreezeTimer -= (1f / targetFPS)
+            if (timeFreezeTimer <= 0) timeFreezeActive = false
+        }
+        
+        if (inkBoostActive) {
+            inkBoostTimer -= (1f / targetFPS)
+            if (inkBoostTimer <= 0) inkBoostActive = false
         }
 
         wave = 1 + (score / 150)
@@ -272,6 +349,7 @@ class GameView(context: Context) : SurfaceView(context), Runnable {
         }
 
         triggerScreenShake(20f, 0.4f)
+        SynthAudio.playExplosion()
     }
 
     private fun spawnEnemy() {
@@ -288,6 +366,84 @@ class GameView(context: Context) : SurfaceView(context), Runnable {
             }
         }
         enemies.add(createEnemy(type, screenW + 50f, Random.nextFloat() * (screenH - 200f) + 100f))
+    }
+    
+    private fun spawnPowerUp() {
+        val type = when (Random.nextInt(3)) {
+            0 -> PowerUpType.TIME_FREEZE
+            1 -> PowerUpType.INK_BOOST
+            else -> PowerUpType.FULL_HEAL
+        }
+        
+        val color = when (type) {
+            PowerUpType.TIME_FREEZE -> Color.rgb(0, 200, 255)
+            PowerUpType.INK_BOOST -> Color.rgb(0, 255, 150)
+            PowerUpType.FULL_HEAL -> Color.rgb(255, 100, 100)
+        }
+        
+        powerUps.add(PowerUp(
+            x = Random.nextFloat() * (screenW - 200f) + 100f,
+            y = -50f,
+            vy = 2f,
+            type = type,
+            color = color
+        ))
+    }
+    
+    private fun activatePowerUp(type: PowerUpType) {
+        score += 50 // Bonus points for collecting
+        
+        when (type) {
+            PowerUpType.TIME_FREEZE -> {
+                timeFreezeActive = true
+                timeFreezeTimer = 5f // 5 seconds
+                triggerScreenShake(10f, 0.3f)
+                SynthAudio.playPowerUp()
+                // Spawn visual effect
+                for (i in 0 until 50) {
+                    val angle = Random.nextDouble() * Math.PI * 2
+                    val speed = Random.nextFloat() * 8f + 4f
+                    particles.add(Particle(
+                        screenW / 2, screenH / 2,
+                        (Math.cos(angle) * speed).toFloat(),
+                        (Math.sin(angle) * speed).toFloat(),
+                        90f, 90f, Color.rgb(0, 200, 255), Random.nextFloat() * 8f + 4f
+                    ))
+                }
+            }
+            PowerUpType.INK_BOOST -> {
+                inkBoostActive = true
+                inkBoostTimer = 8f // 8 seconds
+                currentInk = maxInk // Instant refill
+                SynthAudio.playPowerUp()
+                // Spawn visual effect
+                for (i in 0 until 50) {
+                    val angle = Random.nextDouble() * Math.PI * 2
+                    val speed = Random.nextFloat() * 8f + 4f
+                    particles.add(Particle(
+                        screenW / 2, screenH / 2,
+                        (Math.cos(angle) * speed).toFloat(),
+                        (Math.sin(angle) * speed).toFloat(),
+                        90f, 90f, Color.rgb(0, 255, 150), Random.nextFloat() * 8f + 4f
+                    ))
+                }
+            }
+            PowerUpType.FULL_HEAL -> {
+                lives = (lives + 3).coerceAtMost(10)
+                SynthAudio.playPowerUp()
+                // Spawn visual effect
+                for (i in 0 until 50) {
+                    val angle = Random.nextDouble() * Math.PI * 2
+                    val speed = Random.nextFloat() * 8f + 4f
+                    particles.add(Particle(
+                        screenW / 2, screenH / 2,
+                        (Math.cos(angle) * speed).toFloat(),
+                        (Math.sin(angle) * speed).toFloat(),
+                        90f, 90f, Color.rgb(255, 100, 100), Random.nextFloat() * 8f + 4f
+                    ))
+                }
+            }
+        }
     }
 
     private fun createEnemy(type: EnemyType, x: Float, y: Float): Enemy {
@@ -438,10 +594,56 @@ class GameView(context: Context) : SurfaceView(context), Runnable {
             }
             canvas.drawCircle(p.x, p.y, p.size, pPaint)
         }
+        
+        // Draw power-ups
+        for (pu in powerUps) {
+            val glowPaint = Paint().apply {
+                color = Color.argb(100, Color.red(pu.color), Color.green(pu.color), Color.blue(pu.color))
+                isAntiAlias = true
+            }
+            canvas.drawCircle(pu.x, pu.y, 35f, glowPaint)
+            canvas.drawCircle(pu.x, pu.y, 25f, Paint().apply { 
+                color = pu.color
+                style = Paint.Style.FILL
+                isAntiAlias = true
+            })
+            
+            // Draw icon based on type
+            val iconPaint = Paint().apply {
+                color = Color.WHITE
+                textSize = 24f
+                textAlign = Paint.Align.CENTER
+                isAntiAlias = true
+            }
+            val icon = when (pu.type) {
+                PowerUpType.TIME_FREEZE -> "❄"
+                PowerUpType.INK_BOOST -> "⚡"
+                PowerUpType.FULL_HEAL -> "+"
+            }
+            canvas.drawText(icon, pu.x, pu.y + 8f, iconPaint)
+        }
 
         canvas.drawText("Score: $score", 150f, 70f, uiPaint)
         canvas.drawText("Wave: $wave", screenW / 2, 70f, uiPaint)
         canvas.drawText("Lives: $lives", screenW - 150f, 70f, uiPaint)
+        
+        // Draw active power-up indicators
+        var indicatorY = 120f
+        if (timeFreezeActive) {
+            val freezePaint = Paint(uiPaint).apply { 
+                textSize = 28f
+                color = Color.rgb(0, 200, 255)
+            }
+            canvas.drawText("TIME FREEZE: ${String.format("%.1f", timeFreezeTimer)}s", screenW / 2, indicatorY, freezePaint)
+            indicatorY += 40f
+        }
+        if (inkBoostActive) {
+            val boostPaint = Paint(uiPaint).apply { 
+                textSize = 28f
+                color = Color.rgb(0, 255, 150)
+            }
+            canvas.drawText("INK BOOST: ${String.format("%.1f", inkBoostTimer)}s", screenW / 2, indicatorY, boostPaint)
+        }
 
         drawInkMeter(canvas)
     }
@@ -522,6 +724,9 @@ class GameView(context: Context) : SurfaceView(context), Runnable {
                         Paint(inkPaint)
                     }
                     inkBarriers.add(Barrier(currentStroke.toList(), paintToUse, isExplosive = isExplosiveMode))
+                    if (!isExplosiveMode) {
+                        SynthAudio.playShoot()
+                    }
                 }
                 currentStroke.clear()
                 lastDrawPoint = null
@@ -535,11 +740,19 @@ class GameView(context: Context) : SurfaceView(context), Runnable {
         enemies.clear()
         particles.clear()
         shockwaves.clear()
+        powerUps.clear()
         currentStroke.clear()
         score = 0
         wave = 1
         lives = 10
         currentInk = maxInk
         spawnTimer = 0f
+        powerUpSpawnTimer = 0f
+        timeFreezeActive = false
+        inkBoostActive = false
+    }
+    
+    fun release() {
+        SynthAudio.release()
     }
 }
